@@ -159,7 +159,7 @@ class SendChatKeyManager:
                 os.fsync(handle.fileno())
             try:
                 os.link(temporary, path)
-            except (OSError, NotImplementedError):
+            except (OSError, NotImplementedError, AttributeError):
                 target_fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 with os.fdopen(target_fd, "wb") as handle:
                     handle.write(data)

@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from power_socket.security.authorization import SendAuthorization
 from power_socket.security.payload import payload_fingerprint
@@ -22,6 +23,15 @@ class SendChatKeyTests(unittest.TestCase):
             key = manager.unlock("correct horse battery")
             self.assertEqual(len(key), 32)
             self.assertEqual(json.loads(lock.read_text())["kdf"], "Argon2id")
+
+    def test_create_falls_back_when_hard_links_are_unavailable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = SendChatKeyManager(root / ".state.json", device_id="device-a")
+            with patch("power_socket.security.sendchatkey.os.link", side_effect=AttributeError):
+                lock = manager.create(root, "correct horse battery", "correct horse battery")
+            self.assertTrue(lock.is_file())
+            self.assertEqual(len(manager.unlock("correct horse battery")), 32)
 
     def test_wrong_password_and_modified_lock_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
