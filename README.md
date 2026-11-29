@@ -6,7 +6,10 @@ A modular, keyboard-driven terminal client for local and remote AI services.
 
 Early development (0.2.0). The project has a Textual interface, profile and JSONL
 conversation storage, provider adapters for Ollama and OpenAI-compatible servers,
-and an opt-in, manually confirmed dataset export with optional Google Drive upload.
+per-profile provider service controls, an optional text-first model browser, a
+SendChatKey-protected provider-send flow, and manually confirmed dataset export
+with optional Google Drive upload. Browser and security capabilities are still
+being verified across platforms; see the limitations below.
 
 ## Requirements
 
@@ -58,11 +61,26 @@ Use the **Menu** button to open the main navigation. The Chat section contains
 conversation management actions (open, rename, delete, and refresh). Create a
 new conversation directly from the main menu. Profile selection, creation,
 editing, deletion, and provider configuration are grouped under
-**Settings → Profiles**.
+**Settings → Profiles**. Automatic Start Service is configured under each
+profile’s Provider Configuration. Allow Model to Internet is a per-profile model
+parameter and defaults to OFF.
 
 The composer is multiline: press **Enter** to send a message and
 **Shift+Enter** to insert a new line. The new-conversation dialog has **Back**
 and **Continue** actions. Menus use safe internal item IDs and include Back.
+
+Before every provider request, Power Socket runs local Privacy Inspection,
+shows the exact payload for review, and asks for the SendChatKey password. Sending
+is blocked when the lock is missing, the password is wrong, the payload changes,
+or privacy findings remain. Configure it from **Menu → Settings → Security /
+SendChatKey**. Choose an existing folder; Power Socket creates the exact file
+`sendchatkey.lock`. Use a strong password of at least 12 characters. There is no
+password recovery. Destructive rekey creates a new key and cannot recover the
+old one. The lock is bound to the current OS device identity (best-effort; not a
+hardware-backed anti-cloning guarantee). Do not delete the local registration
+state file or move the lock file unless you intend to reconfigure it. Registration
+is scoped to the current OS user account, not globally across all accounts on the
+same physical device.
 
 ### Slash commands
 
@@ -105,6 +123,45 @@ For profile editing, valid fields are `username`, `provider`, `model`,
 `endpoint`, and `memory`. The memory value must be true or false. The optional thinking value in
 `/model edit` must also be true or false. Ollama receives the thinking flag;
 OpenAI-compatible adapters currently store it but do not send it.
+
+## Specialized Browser
+
+When **Allow Model to Internet** is ON for the active profile, the model can use
+the text command protocol:
+
+- `FETCH <https-url>` — fetch a public HTTP(S) page.
+- `/click <link_id>` — follow a numbered link from the current page.
+- `/advance content <offset> [length]` — retrieve another bounded range of page text.
+- `/advance dom` — inspect a bounded DOM outline; form values and unsafe attributes are omitted.
+- `/advance network` — inspect the current page request, final URL, status, response size, redirect count, and duration (not a full network waterfall).
+- `/advance source` — inspect sanitized source (scripts/styles and form values are omitted).
+- `/advance metadata` — inspect page metadata.
+- `/advance console` — read-only response; JavaScript execution is disabled.
+- `INPUT` — continue the browser command cycle.
+- `/Exit` — end the browser session.
+
+The browser pins a resolved public IP for each request, blocks non-public IPs,
+validates every redirect, verifies TLS, and limits ports, redirects, response size,
+and timeouts. Website text is returned as untrusted content. This is a text-first
+fetcher, not a full JavaScript browser. DOM inspection is bounded to 1,000
+outline entries and omits form values and unsafe attributes. The first 80,000
+characters are sent initially; `/advance content` retrieves later ranges up to a
+200,000-character page-text cap, with each range limited to 20,000 characters.
+Network inspection covers only the current page request, not a full waterfall.
+Browser sessions expire
+after five minutes idle or thirty minutes total; closing the app or using `/Exit`
+cancels active browser connections. Basic Markdown tables and image alt text are
+preserved. Attachments and file downloads are not supported.
+
+For the user-facing text browser, run:
+
+```powershell
+python -m power_socket browser --url https://example.com
+python -m power_socket browser --url https://example.com --text-browser lynx
+```
+
+Power Socket can launch locally installed Lynx, w3m, Links, or ELinks. It does not
+install these programs automatically.
 
 ## Data
 
@@ -240,7 +297,9 @@ redaction preview and inspect the resulting archive before sharing it.
 
 ## Resource policy
 
-The app does not launch local model servers, download models, benchmark hardware,
-or scan disks. Network calls happen only when the user sends a message through a
-configured provider or explicitly confirms a Google Drive upload. Dataset export
-and upload are manually initiated and size-limited.
+The app does not download models, benchmark hardware, or scan disks. Automatic
+Start Service can launch only the command configured for the active profile and
+only when explicitly enabled. Browser network requests are available only when
+Allow Model to Internet is enabled. Provider requests require privacy review and
+SendChatKey authorization; Google Drive upload still requires separate explicit
+confirmation. Dataset export and upload are manually initiated and size-limited.

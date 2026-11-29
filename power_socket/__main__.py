@@ -1,6 +1,8 @@
 import argparse
 from pathlib import Path
 
+from .text_browser import TextBrowserError, launch_text_browser
+
 from .app import main
 from .exporter import (
     ExportError,
@@ -18,10 +20,13 @@ def cli() -> None:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=("chat", "export", "settings"),
+        choices=("chat", "export", "settings", "browser"),
         default="chat",
         help="Open chat, configure settings, or create a dataset archive.",
     )
+    parser.add_argument("--url", help="URL to open with the user-facing text browser.")
+    parser.add_argument("--text-browser", choices=("lynx", "w3m", "links", "elinks"),
+                        help="Choose a locally installed text browser.")
     parser.add_argument(
         "--upload",
         action="store_true",
@@ -35,6 +40,15 @@ def cli() -> None:
         return
 
     root = Path(__file__).resolve().parent.parent
+    if args.command == "browser":
+        if args.upload:
+            parser.error("--upload can only be used with the export command.")
+        if not args.url:
+            parser.error("The browser command requires --url.")
+        try:
+            raise SystemExit(launch_text_browser(args.url, args.text_browser))
+        except TextBrowserError as exc:
+            parser.error(str(exc))
     if args.command == "settings":
         if args.upload:
             parser.error("--upload can only be used with the export command.")

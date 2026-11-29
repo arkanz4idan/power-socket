@@ -55,6 +55,9 @@ def load_profiles(path: Path) -> list[Profile]:
             memory_path=str(memory[1]),
             endpoint=str(item.get("endpoint", "http://127.0.0.1:11434")),
             model_parameters=(item.get("model_parameters", {}) if isinstance(item.get("model_parameters", {}), dict) else {}),
+            auto_start_service=item.get("auto_start_service", False) is True,
+            service_command=str(item.get("service_command", "ollama serve")),
+            allow_model_to_internet=item.get("allow_model_to_internet", False) is True,
         ))
     return profiles
 
@@ -73,6 +76,9 @@ def save_profiles(path: Path, profiles: list[Profile]) -> None:
                     "memory": [profile.memory_enabled, profile.memory_path],
                     "endpoint": profile.endpoint,
                     "model_parameters": profile.model_parameters,
+                    "auto_start_service": profile.auto_start_service,
+                    "service_command": profile.service_command,
+                    "allow_model_to_internet": profile.allow_model_to_internet,
                 }
                 handle.write(json.dumps(item, ensure_ascii=False) + "\n")
         temp.replace(path)

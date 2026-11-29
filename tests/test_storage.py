@@ -20,6 +20,9 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(loaded[0].profilename, "Default")
             self.assertFalse(loaded[0].memory_enabled)
             self.assertEqual(loaded[0].model_parameters, {"temperature": 0.6})
+            self.assertFalse(loaded[0].auto_start_service)
+            self.assertEqual(loaded[0].service_command, "ollama serve")
+            self.assertFalse(loaded[0].allow_model_to_internet)
             self.assertEqual(len(path.read_text(encoding="utf-8").splitlines()), 1)
 
     def test_legacy_profile_without_model_parameters_loads_with_defaults(self):
@@ -31,6 +34,20 @@ class StorageTests(unittest.TestCase):
             }) + "\n", encoding="utf-8")
             loaded = load_profiles(path)
             self.assertEqual(loaded[0].model_parameters, {})
+            self.assertFalse(loaded[0].auto_start_service)
+            self.assertFalse(loaded[0].allow_model_to_internet)
+
+    def test_profile_service_and_internet_permissions_round_trip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profiles.jsonl"
+            profile = Profile("Secure", "User", "ollama", "tiny", False, "memory.md",
+                              auto_start_service=True, service_command="ollama serve --port 11434",
+                              allow_model_to_internet=True)
+            save_profiles(path, [profile])
+            loaded = load_profiles(path)[0]
+            self.assertTrue(loaded.auto_start_service)
+            self.assertEqual(loaded.service_command, "ollama serve --port 11434")
+            self.assertTrue(loaded.allow_model_to_internet)
 
     def test_chat_format_is_cavde_compatible(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -37,7 +37,7 @@ class GoogleDriveConfigTests(unittest.TestCase):
                 _validate_client_file(Path(temp) / "missing.json")
 
     def test_windows_token_path_is_outside_project(self):
-        with patch("power_socket.google_drive.os.name", "nt"), patch.dict(
+        with patch("power_socket.google_drive.sys.platform", "win32"), patch.dict(
             os.environ, {"APPDATA": "C:/Users/test/AppData/Roaming"}
         ):
             path = default_token_path()

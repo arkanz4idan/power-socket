@@ -8,6 +8,7 @@ from power_socket import app as app_module
 from power_socket.app import (
     ConnectApp, ModelPickerScreen, ModelParametersPrompt, PopupMenu,
     ProfileMenu, ProviderConfigMenu, ProviderEndpointPrompt, SettingsMenu,
+    SecurityMenu, SendChatKeySetupPrompt, PrivacyReviewPrompt, SendPasswordPrompt,
 )
 from power_socket.models import Profile
 from power_socket.providers.base import Generation
@@ -102,6 +103,12 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(app_module, "ProviderSessionManager", return_value=StubSessionManager()),
             ):
                 app = ConnectApp()
+                def authorize_for_test(payload, event, holder):
+                    key = b"test-sendchatkey".ljust(32, b"!")
+                    fingerprint = app_module.payload_fingerprint(payload)
+                    holder.update(key=key, authorization=app_module.SendAuthorization.issue(key, fingerprint), fingerprint=fingerprint)
+                    event.set()
+                app._request_authorization_ui = authorize_for_test
                 async with app.run_test(size=(110, 40)) as pilot:
                     app._create_chat("worker-test")
                     app._send_message("hello")
@@ -141,6 +148,12 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     app.screen.dismiss("settings")
                     await pilot.pause()
                     self.assertIsInstance(app.screen, SettingsMenu)
+                    self.assertIn("security", app.screen._item_actions.values())
+                    app.screen.dismiss("security")
+                    await pilot.pause()
+                    self.assertIsInstance(app.screen, SecurityMenu)
+                    app.screen.dismiss("back")
+                    await pilot.pause()
                     app.screen.dismiss("profiles")
                     await pilot.pause()
                     self.assertIsInstance(app.screen, ProfileMenu)
@@ -168,6 +181,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     self.assertIsInstance(app.screen, ModelParametersPrompt)
                     self.assertIsNotNone(app.screen.query_one("#temperature", app_module.Input))
+                    self.assertFalse(app.screen.query_one("#allow-internet", app_module.Checkbox).value)
 
     async def test_profile_deletion_keeps_memory_file_and_shared_chats(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -450,6 +464,208 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("down", "enter")
             await pilot.pause()
         self.assertEqual(chosen, ["model-b"])
+
+
+
+    async def test_stale_service_worker_stops_service_after_profile_change(self):
+        profile = Profile(
+            "Default", "User", "ollama", "tiny", False, "memory.md",
+            endpoint="http://127.0.0.1:11434",
+        )
+        profile.auto_start_service = True
+        profile.service_command = "ollama serve"
+
+        class FakeProcessManager:
+            def __init__(self):
+                self.started = []
+                self.stopped = []
+            def start(self, name, provider, endpoint, command):
+                self.started.append((name, provider, endpoint, command))
+                profile.auto_start_service = False
+                return True
+            def stop_profile(self, name):
+                self.stopped.append(name)
+
+        app = ConnectApp()
+        app.profiles = [profile]
+        fake = FakeProcessManager()
+        app.provider_processes = fake
+        app._start_profile_service(profile)
+        self.assertEqual(fake.started, [
+            ("Default", "ollama", "http://127.0.0.1:11434", "ollama serve")
+        ])
+        self.assertEqual(fake.stopped, ["Default"])
+
+    async def test_stale_service_worker_does_not_start_removed_or_disabled_profile(self):
+        profile = Profile(
+            "Default", "User", "ollama", "tiny", False, "memory.md",
+            endpoint="http://127.0.0.1:11434",
+        )
+        stale_snapshot = Profile(
+            "Default", "User", "ollama", "tiny", False, "memory.md",
+            endpoint="http://127.0.0.1:11434",
+        )
+        stale_snapshot.auto_start_service = True
+        stale_snapshot.service_command = "ollama serve"
+        app = ConnectApp()
+        app.profiles = [profile]
+        class FakeProcessManager:
+            def __init__(self):
+                self.started = []
+            def start(self, *args):
+                self.started.append(args)
+                return True
+            def stop_profile(self, name):
+                pass
+        fake = FakeProcessManager()
+        app.provider_processes = fake
+        app._start_profile_service(stale_snapshot)
+        self.assertEqual(fake.started, [])
+
+    async def test_send_is_blocked_without_registered_sendchatkey(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            profile_file = root / "profiles.jsonl"
+            chat_dir = root / "chats"
+            chat_dir.mkdir()
+            save_profiles(profile_file, [
+                Profile("Default", "User", "ollama", "tiny", False, "memory.md")
+            ])
+            with (
+                patch.object(app_module, "PROFILE_FILE", profile_file),
+                patch.object(app_module, "CHAT_DIR", chat_dir),
+                patch.object(app_module, "SENDCHATKEY_STATE_PATH", root / ".state.json"),
+                patch.object(app_module, "ProviderSessionManager", return_value=StubSessionManager()),
+            ):
+                app = ConnectApp()
+                async with app.run_test(size=(100, 35)) as pilot:
+                    app._create_chat("blocked-send")
+                    app._send_message("hello")
+                    for _ in range(20):
+                        await pilot.pause(0.05)
+                        if not app._busy:
+                            break
+                    self.assertFalse(app._busy)
+                    self.assertEqual(app.provider_sessions.provider.messages, [])
+                    self.assertEqual(app.query_one("#composer", app_module.TextArea).text, "hello")
+                    self.assertEqual(load_chat(chat_dir / "blocked-send.jsonl"), [])
+
+    async def test_privacy_review_and_password_create_single_use_authorization(self):
+        import threading
+        from power_socket.security.sendchatkey import SendChatKeyManager
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            state = root / ".state.json"
+            key_folder = root / "keys"
+            key_folder.mkdir()
+            manager = SendChatKeyManager(state)
+            manager.create(key_folder, "correct horse battery", "correct horse battery")
+            with (
+                patch.object(app_module, "SENDCHATKEY_STATE_PATH", state),
+                patch.object(app_module, "ProviderSessionManager", return_value=StubSessionManager()),
+            ):
+                app = ConnectApp()
+                async with app.run_test(size=(110, 40)) as pilot:
+                    payload = {
+                        "provider": "ollama",
+                        "endpoint": "http://127.0.0.1:11434",
+                        "model": "tiny",
+                        "messages": [{"role": "user", "content": "hello"}],
+                    }
+                    event, holder = threading.Event(), {}
+                    app._request_authorization_ui(payload, event, holder)
+                    await pilot.pause()
+                    self.assertIsInstance(app.screen, PrivacyReviewPrompt)
+                    await pilot.click("#continue")
+                    await pilot.pause()
+                    self.assertIsInstance(app.screen, SendPasswordPrompt)
+                    app.screen.query_one("#password", app_module.Input).value = "correct horse battery"
+                    await pilot.click("#authorize")
+                    await pilot.pause()
+                    self.assertTrue(event.is_set())
+                    fingerprint = app_module.payload_fingerprint(payload)
+                    self.assertTrue(holder["authorization"].consume(holder["key"], fingerprint))
+                    self.assertFalse(holder["authorization"].consume(holder["key"], fingerprint))
+
+    async def test_browser_fetch_requires_its_own_authorization(self):
+        import threading
+        from power_socket.security.sendchatkey import SendChatKeyManager
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            state = root / ".state.json"
+            key_folder = root / "keys"
+            key_folder.mkdir()
+            manager = SendChatKeyManager(state)
+            manager.create(key_folder, "correct horse battery", "correct horse battery")
+            with patch.object(app_module, "SENDCHATKEY_STATE_PATH", state):
+                app = ConnectApp()
+                payload = {
+                    "operation": "browser_fetch",
+                    "provider": "ollama",
+                    "endpoint": "http://127.0.0.1:11434",
+                    "model": "tiny",
+                    "profile": "Default",
+                    "url": "https://example.com/",
+                    "parameters": {},
+                }
+                event, holder = threading.Event(), {}
+                async with app.run_test(size=(110, 40)) as pilot:
+                    app._request_authorization_ui(payload, event, holder)
+                    await pilot.pause()
+                    self.assertIsInstance(app.screen, PrivacyReviewPrompt)
+                    await pilot.click("#continue")
+                    await pilot.pause()
+                    self.assertIsInstance(app.screen, SendPasswordPrompt)
+                    app.screen.query_one("#password", app_module.Input).value = "correct horse battery"
+                    await pilot.click("#authorize")
+                    await pilot.pause()
+                    self.assertTrue(event.is_set())
+                    fingerprint = app_module.payload_fingerprint(payload)
+                    self.assertTrue(holder["authorization"].consume(holder["key"], fingerprint))
+
+    async def test_browser_fetch_privacy_findings_block_authorization(self):
+        import threading
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            state = root / ".state.json"
+            key_folder = root / "keys"
+            key_folder.mkdir()
+            from power_socket.security.sendchatkey import SendChatKeyManager
+            SendChatKeyManager(state).create(
+                key_folder, "correct horse battery", "correct horse battery"
+            )
+            with patch.object(app_module, "SENDCHATKEY_STATE_PATH", state):
+                app = ConnectApp()
+                payload = {
+                    "operation": "browser_fetch",
+                    "url": "https://example.com/search?email=person@example.com",
+                }
+                event, holder = threading.Event(), {}
+                async with app.run_test(size=(110, 40)) as pilot:
+                    app._request_authorization_ui(payload, event, holder)
+                    await pilot.pause()
+                    self.assertIsInstance(app.screen, app_module.PrivacyBlockedPrompt)
+                    await pilot.click("#back")
+                    await pilot.pause()
+                    self.assertTrue(event.is_set())
+                    self.assertIn("error", holder)
+                    self.assertNotIn("key", holder)
+
+    async def test_unmount_cancels_active_browser_and_signals_shutdown(self):
+        from power_socket.browser import BrowserAgent
+        app = ConnectApp()
+        agent = BrowserAgent(True)
+        async with app.run_test(size=(80, 24)):
+            app._active_browser = agent
+        self.assertTrue(app._shutdown_event.is_set())
+        self.assertTrue(agent.session.closed)
+        self.assertTrue(agent.session.engine._cancelled.is_set())
+
+    def test_shutdown_interrupts_waiting_authorization(self):
+        import threading
+        app = ConnectApp()
+        app._shutdown_event.set()
+        self.assertFalse(app._wait_for_ui_event(threading.Event(), timeout=30))
 
 
 if __name__ == "__main__":

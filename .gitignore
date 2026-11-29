@@ -16,3 +16,7 @@ data/chats/*
 data/memory/*
 !data/memory/.gitkeep
 exports/
+
+.sendchatkey.state.json
+.sendchatkey.registration.lock
+sendchatkey.lock
