@@ -69,11 +69,12 @@ The composer is multiline: press **Enter** to send a message and
 **Shift+Enter** to insert a new line. The new-conversation dialog has **Back**
 and **Continue** actions. Menus use safe internal item IDs and include Back.
 
-Before every provider request, Power Socket runs local Privacy Inspection,
-shows the exact payload for review, and asks for the SendChatKey password. Sending
-is blocked when the lock is missing, the password is wrong, the payload changes,
-or privacy findings remain. Configure it from **Menu → Settings → Security /
-SendChatKey**. Choose an existing folder; Power Socket creates the exact file
+Normal chat generation does not require SendChatKey confirmation: messages are
+sent directly to the provider configured for the active profile (which may be a
+local Ollama instance). SendChatKey is kept separate from routine provider prompts
+and is reserved for explicit protected data-export workflows. Configure its lock
+from **Menu → Settings → Security / SendChatKey**. Choose an existing folder;
+Power Socket creates the exact file
 `sendchatkey.lock`. Use a strong password of at least 12 characters. There is no
 password recovery. Destructive rekey creates a new key and cannot recover the
 old one. The lock is bound to the current OS device identity (best-effort; not a
@@ -300,6 +301,7 @@ redaction preview and inspect the resulting archive before sharing it.
 The app does not download models, benchmark hardware, or scan disks. Automatic
 Start Service can launch only the command configured for the active profile and
 only when explicitly enabled. Browser network requests are available only when
-Allow Model to Internet is enabled. Provider requests require privacy review and
-SendChatKey authorization; Google Drive upload still requires separate explicit
-confirmation. Dataset export and upload are manually initiated and size-limited.
+Allow Model to Internet is enabled and retain their own URL privacy checks. Normal
+provider chat does not require SendChatKey authorization. Google Drive upload
+still requires separate explicit confirmation. Dataset export and upload are
+manually initiated and size-limited.

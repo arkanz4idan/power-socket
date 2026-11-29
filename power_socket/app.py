@@ -1387,36 +1387,9 @@ class ConnectApp(App):
         try:
             response = None
             for tool_step in range(9):
-                outbound_payload = {
-                    "provider": profile.provider,
-                    "endpoint": profile.endpoint,
-                    "model": profile.currentmodel,
-                    "parameters": profile.model_parameters,
-                    "api_key_configured": bool(os.environ.get("POWER_SOCKET_API_KEY")),
-                    "messages": messages,
-                }
-                event = threading.Event()
-                authorization_result = {}
-                self.call_from_thread(
-                    self._request_authorization_ui, outbound_payload, event, authorization_result
-                )
-                if not self._wait_for_ui_event(event, timeout=300):
-                    if not self._shutdown_event.is_set():
-                        self.call_from_thread(self._finish_with_error,
-                                              "Send authorization timed out; no request was sent.")
-                    return
-                if "error" in authorization_result:
-                    self.call_from_thread(self._finish_with_error, authorization_result["error"])
-                    return
-                key = authorization_result.pop("key")
-                authorization = authorization_result.pop("authorization")
-                fingerprint = payload_fingerprint(outbound_payload)
-                if not authorization.consume(key, fingerprint):
-                    key = b""
-                    raise ProviderError("Payload changed after inspection; no request was sent.")
-                key = b""
-                authorization_result.clear()
-                authorization = None
+                # Provider generation is the normal chat path. Do not gate it with
+                # SendChatKey: that authorization is reserved for explicit data export,
+                # not routine prompts sent to the configured provider (including local Ollama).
                 response = self.provider_sessions.generate(
                     profile.provider, profile.currentmodel, messages, profile.endpoint,
                     options=profile.model_parameters,

@@ -522,7 +522,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         app._start_profile_service(stale_snapshot)
         self.assertEqual(fake.started, [])
 
-    async def test_send_is_blocked_without_registered_sendchatkey(self):
+    async def test_normal_provider_chat_does_not_require_sendchatkey(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             profile_file = root / "profiles.jsonl"
@@ -546,9 +546,9 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                         if not app._busy:
                             break
                     self.assertFalse(app._busy)
-                    self.assertEqual(app.provider_sessions.provider.messages, [])
-                    self.assertEqual(app.query_one("#composer", app_module.TextArea).text, "hello")
-                    self.assertEqual(load_chat(chat_dir / "blocked-send.jsonl"), [])
+                    self.assertEqual(app.provider_sessions.provider.messages[-1], {"role": "user", "content": "hello"})
+                    self.assertEqual(app.query_one("#composer", app_module.TextArea).text, "")
+                    self.assertEqual(load_chat(chat_dir / "blocked-send.jsonl")[-1]["output"], "stubbed response")
 
     async def test_privacy_review_and_password_create_single_use_authorization(self):
         import threading
