@@ -1280,7 +1280,7 @@ class ConnectApp(App):
         )
 
     def _request_authorization_ui(self, payload, event, holder) -> None:
-        """Runs on the UI thread; each provider request gets inspection and a fresh password."""
+        """Runs on the UI thread to review and authorize an explicit browser operation."""
         remaining = self._password_retry_after - time.monotonic()
         if remaining > 0:
             holder["error"] = f"Wrong-password delay: wait {remaining:.1f} seconds."

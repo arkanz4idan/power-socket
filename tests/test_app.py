@@ -538,6 +538,9 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(app_module, "ProviderSessionManager", return_value=StubSessionManager()),
             ):
                 app = ConnectApp()
+                app._request_authorization_ui = lambda *args: self.fail(
+                    "Normal provider chat must not trigger SendChatKey privacy review."
+                )
                 async with app.run_test(size=(100, 35)) as pilot:
                     app._create_chat("blocked-send")
                     app._send_message("hello")
