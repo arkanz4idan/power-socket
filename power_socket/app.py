@@ -426,7 +426,7 @@ class ConnectApp(App):
         except (SendChatKeyError, OSError) as exc:
             self._set_status(f"SendChatKey setup failed: {exc}")
             return
-        self._set_status("SendChatKey lock registered. Password is never stored; it will be requested for every provider request.")
+        self._set_status("SendChatKey lock registered. It does not lock normal chat or browser access.")
 
     def _general_settings_selected(self, action):
         if action == "export":
@@ -1408,24 +1408,9 @@ class ConnectApp(App):
                 try:
                     if command.upper().startswith("FETCH "):
                         browser_url = command.split(maxsplit=1)[1]
-                        browser_payload = {
-                            "operation": "browser_fetch",
-                            "provider": profile.provider,
-                            "endpoint": profile.endpoint,
-                            "model": profile.currentmodel,
-                            "profile": profile.profilename,
-                            "url": browser_url,
-                            "parameters": profile.model_parameters,
-                        }
-                        result = self._authorize_browser_operation(
-                            browser_payload, browser_event_timeout=300,
-                        )
-                        if result.get("cancelled"):
-                            return
-                        if "error" in result:
-                            if not self._shutdown_event.is_set():
-                                self.call_from_thread(self._finish_with_error, result["error"])
-                            return
+                        # Browser navigation is governed by the profile's internet permission
+                        # and BrowserEngine's URL/SSRF checks. SendChatKey is reserved for
+                        # explicit CAVDE dataset export and must never gate browsing.
                         result = browser.fetch(browser_url)
                     elif command.lower().startswith("/click "):
                         link_id_text = command.split(maxsplit=1)[1]
@@ -1434,27 +1419,8 @@ class ConnectApp(App):
                             selected_link = browser.session.page.links[link_id]
                         except (ValueError, IndexError, AttributeError) as exc:
                             raise BrowserError("Invalid link ID for the current page.") from exc
-                        browser_payload = {
-                            "operation": "browser_navigation",
-                            "provider": profile.provider,
-                            "endpoint": profile.endpoint,
-                            "model": profile.currentmodel,
-                            "profile": profile.profilename,
-                            "url": selected_link.url,
-                            "link_text": selected_link.text,
-                            "parameters": profile.model_parameters,
-                        }
-                        authorization_status = self._authorize_browser_operation(
-                            browser_payload, browser_event_timeout=300,
-                        )
-                        if authorization_status.get("cancelled"):
-                            return
-                        if "error" in authorization_status:
-                            if not self._shutdown_event.is_set():
-                                self.call_from_thread(
-                                    self._finish_with_error, authorization_status["error"],
-                                )
-                            return
+                        # Link navigation follows the same browser permission and
+                        # destination checks; it does not require SendChatKey.
                         result = browser.execute(command)
                     else:
                         result = browser.execute(command)
