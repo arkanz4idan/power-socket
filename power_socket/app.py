@@ -2,6 +2,7 @@ from functools import partial
 import copy
 import os
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -13,7 +14,7 @@ import time
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from rich.text import Text
 from rich.panel import Panel
 from rich.align import Align
@@ -172,7 +173,7 @@ class ConfirmDeleteProfilePrompt(ModalScreen[bool]):
 class NewProfilePrompt(ModalScreen[dict | None]):
     CSS = """
     NewProfilePrompt { align: center middle; }
-    #dialog { width: 76; height: 34; border: round $primary; background: $panel; padding: 1 2; }
+    #dialog { width: 90%; max-width: 76; height: auto; max-height: 92%; border: round $primary; background: $panel; padding: 1 2; overflow-y: auto; }
     #dialog Input { height: 3; margin-bottom: 0; }
     #dialog Button { height: 3; margin-top: 0; }
     #dialog .field-label { height: 1; color: $text-muted; }
@@ -216,7 +217,7 @@ class NewProfilePrompt(ModalScreen[dict | None]):
 class EditProfilePrompt(ModalScreen[dict | None]):
     CSS = """
     EditProfilePrompt { align: center middle; }
-    #dialog { width: 90%; max-width: 76; height: auto; max-height: 90%; border: round $primary; background: $panel; padding: 1 2; }
+    #dialog { width: 90%; max-width: 76; height: auto; max-height: 92%; border: round $primary; background: $panel; padding: 1 2; overflow-y: auto; }
     #dialog Input { height: 3; margin-bottom: 0; }
     #dialog Button { height: 3; margin-top: 0; }
     #dialog .field-label { height: 1; color: $text-muted; }
@@ -1031,10 +1032,14 @@ class ConnectApp(App):
                     if raw.lower() in {"none", "null", "-"}:
                         continue
                     value = float(raw) if key in {"temperature", "top_p"} else int(raw)
+                    if isinstance(value, float) and not math.isfinite(value):
+                        raise ValueError(f"{key} must be a finite number")
                     if value < 0:
                         raise ValueError(f"{key} cannot be negative")
                     if key == "top_p" and value > 1:
                         raise ValueError("top_p must be between 0 and 1")
+                    if key in {"context_length", "max_tokens"} and value < 1:
+                        raise ValueError(f"{key} must be at least 1")
                     params[key] = value
                 if len(values) == 6:
                     mode = values[5].lower()
@@ -1839,7 +1844,7 @@ class SecurityMenu(PopupMenu):
 class SendChatKeySetupPrompt(ModalScreen[dict | None]):
     CSS = """
     SendChatKeySetupPrompt { align: center middle; }
-    #dialog { width: 90%; max-width: 72; height: auto; max-height: 90%; border: round $primary; background: $panel; padding: 1 2; }
+    #dialog { width: 90%; max-width: 72; height: auto; max-height: 92%; border: round $primary; background: $panel; padding: 1 2; overflow-y: auto; }
     #dialog Input { height: 3; }
     #dialog-buttons { height: 3; }
     #dialog-buttons Button { width: 1fr; }
@@ -2000,7 +2005,7 @@ class ProviderConfigMenu(PopupMenu):
 class AutoStartServicePrompt(ModalScreen[dict | None]):
     CSS = """
     AutoStartServicePrompt { align: center middle; }
-    #dialog { width: 90%; max-width: 68; height: auto; border: round $primary; background: $panel; padding: 1 2; }
+    #dialog { width: 90%; max-width: 68; height: auto; max-height: 92%; border: round $primary; background: $panel; padding: 1 2; overflow-y: auto; }
     #dialog Input { height: 3; }
     #dialog-buttons { height: 3; }
     #dialog-buttons Button { width: 1fr; }
@@ -2038,7 +2043,7 @@ class AutoStartServicePrompt(ModalScreen[dict | None]):
 class ProviderEndpointPrompt(ModalScreen[dict | None]):
     CSS = """
     ProviderEndpointPrompt { align: center middle; }
-    #dialog { width: 90%; max-width: 68; height: auto; border: round $primary; background: $panel; padding: 1 2; }
+    #dialog { width: 90%; max-width: 68; height: auto; max-height: 92%; border: round $primary; background: $panel; padding: 1 2; overflow-y: auto; }
     #dialog Input { height: 3; }
     #dialog .field-label { height: 1; color: $text-muted; }
     #dialog-buttons { height: 3; }
@@ -2079,11 +2084,13 @@ class ProviderEndpointPrompt(ModalScreen[dict | None]):
 class ModelParametersPrompt(ModalScreen[dict | None]):
     CSS = """
     ModelParametersPrompt { align: center middle; }
-    #dialog { width: 90%; max-width: 64; height: auto; max-height: 92%; border: round $primary; background: $panel; padding: 1 2; overflow-y: auto; }
-    #dialog Input { height: 1; margin-bottom: 0; }
-    #dialog .field-label { height: 1; color: $text-muted; }
-    #thinking-mode { width: 100%; height: auto; min-height: 3; }
-    #dialog-buttons { height: 3; margin-top: 1;  }
+    #dialog { width: 96%; max-width: 64; height: 92%; max-height: 100%; border: round $primary; background: $panel; padding: 0 1; }
+    #settings-fields { height: 1fr; min-height: 4; overflow-y: auto; }
+    #dialog Input { height: 3; margin-bottom: 0; }
+    #options-gap { height: 2; min-height: 2; }
+    #thinking-mode { width: 100%; height: 3; min-height: 3; }
+    #allow-internet { width: 100%; height: 3; min-height: 3; }
+    #dialog-buttons { height: 3; min-height: 3; margin-top: 0; }
     #dialog-buttons Button { width: 1fr; }
     #cancel { margin-right: 1; }
     """
@@ -2097,15 +2104,15 @@ class ModelParametersPrompt(ModalScreen[dict | None]):
     def compose(self):
         with Vertical(id="dialog"):
             yield Label("MODEL PARAMETERS")
-            for key, label in self.FIELDS:
-                yield Label(label, classes="field-label")
-                yield Input(value=str(self.values.get(key, "")), placeholder=f"{label} (optional)", id=key)
-            yield Checkbox("Thinking mode (if supported)",
-                           value=bool(self.values.get("thinking_mode", False)), id="thinking-mode")
-            yield Checkbox("Allow Model to Internet (uses the Power Socket browser only)",
-                           value=bool(getattr(self, "allow_model_to_internet", False)), id="allow-internet")
-            if self.provider.lower() != "ollama":
-                yield Label("Thinking mode is stored but not sent to OpenAI-compatible APIs. Top K and Context length are also not sent.")
+            with VerticalScroll(id="settings-fields"):
+                for key, label in self.FIELDS:
+                    yield Input(value=str(self.values.get(key, "")), placeholder=f"{label} (optional)", id=key)
+                yield Static("", id="options-gap")
+                yield Checkbox("Thinking mode", value=bool(self.values.get("thinking_mode", False)), id="thinking-mode")
+                yield Checkbox("Allow internet (Power Socket browser)",
+                               value=bool(getattr(self, "allow_model_to_internet", False)), id="allow-internet")
+                if self.provider.lower() != "ollama":
+                    yield Label("Thinking mode is stored but not sent to OpenAI-compatible APIs. Top K and Context length are also not sent.")
             with Horizontal(id="dialog-buttons"):
                 yield Button("Back", id="cancel")
                 yield Button("Save parameters", id="save", variant="primary")
@@ -2119,8 +2126,14 @@ class ModelParametersPrompt(ModalScreen[dict | None]):
                 raw = self.query_one(f"#{key}", Input).value.strip()
                 if raw:
                     value = float(raw) if key in {"temperature", "top_p"} else int(raw)
+                    if isinstance(value, float) and not math.isfinite(value):
+                        raise ValueError(f"{key} must be a finite number")
                     if value < 0:
                         raise ValueError(f"{key} cannot be negative")
+                    if key == "top_p" and value > 1:
+                        raise ValueError("top_p must be between 0 and 1")
+                    if key in {"context_length", "max_tokens"} and value < 1:
+                        raise ValueError(f"{key} must be at least 1")
                     values[key] = value
             values["thinking_mode"] = self.query_one("#thinking-mode", Checkbox).value
             self.dismiss({"model_parameters": values, "allow_model_to_internet": self.query_one("#allow-internet", Checkbox).value})

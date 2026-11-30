@@ -522,6 +522,131 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         app._start_profile_service(stale_snapshot)
         self.assertEqual(fake.started, [])
 
+    async def test_model_parameters_inputs_are_tappable_on_small_terminal(self):
+        from power_socket.app import ModelParametersPrompt
+        app = ConnectApp()
+        async with app.run_test(size=(40, 18)) as pilot:
+            app.push_screen(ModelParametersPrompt())
+            await pilot.pause()
+            scroll = app.screen.query_one("#settings-fields")
+            child_ids = [child.id for child in scroll.children]
+            self.assertEqual(child_ids[:5], ["temperature", "top_p", "top_k", "context_length", "max_tokens"])
+            self.assertEqual(child_ids[6:8], ["thinking-mode", "allow-internet"])
+            self.assertEqual(child_ids[5], "options-gap")
+            scroll.scroll_end(animate=False)
+            await pilot.pause()
+            # Options appear after all five numeric fields and remain clickable.
+            for field_id in ("thinking-mode", "allow-internet"):
+                checkbox = app.screen.query_one(f"#{field_id}", app_module.Checkbox)
+                self.assertGreaterEqual(checkbox.styles.height.value, 3)
+                initial = checkbox.value
+                await pilot.click(f"#{field_id}")
+                await pilot.pause()
+                self.assertNotEqual(checkbox.value, initial, f"{field_id} is not interactive")
+            scroll.scroll_home(animate=False)
+            await pilot.pause()
+            field = app.screen.query_one("#temperature", app_module.Input)
+            self.assertGreaterEqual(field.styles.height.value, 3)
+            await pilot.click("#temperature")
+            await pilot.press("1", ".", "5")
+            self.assertEqual(field.value, "1.5")
+            # Every settings field remains an editable, full-height Textual input.
+            for field_id in ("top_p", "top_k", "context_length", "max_tokens"):
+                widget = app.screen.query_one(f"#{field_id}", app_module.Input)
+                self.assertGreaterEqual(widget.styles.height.value, 3)
+
+    async def test_model_parameters_layout_across_terminal_sizes(self):
+        from power_socket.app import ModelParametersPrompt
+        for width, height in ((40, 18), (80, 24), (120, 40)):
+            app = ConnectApp()
+            async with app.run_test(size=(width, height)) as pilot:
+                app.push_screen(ModelParametersPrompt())
+                await pilot.pause()
+                scroll = app.screen.query_one("#settings-fields")
+                child_ids = [child.id for child in scroll.children]
+                self.assertEqual(child_ids[:5], ["temperature", "top_p", "top_k", "context_length", "max_tokens"])
+                self.assertEqual(child_ids[5:8], ["options-gap", "thinking-mode", "allow-internet"])
+                scroll.scroll_end(animate=False)
+                await pilot.pause()
+                for field_id in ("thinking-mode", "allow-internet"):
+                    control = app.screen.query_one(f"#{field_id}", app_module.Checkbox)
+                    self.assertGreaterEqual(control.region.height, 3)
+                    self.assertGreaterEqual(control.region.y, 0)
+                    self.assertLessEqual(control.region.bottom, height)
+                    await pilot.click(f"#{field_id}")
+                buttons = app.screen.query_one("#dialog-buttons")
+                self.assertGreaterEqual(buttons.region.y, 0)
+                self.assertLessEqual(buttons.region.bottom, height)
+                last_field = app.screen.query_one("#max_tokens", app_module.Input)
+                self.assertGreaterEqual(last_field.styles.height.value, 3)
+                scroll.scroll_home(animate=False)
+                await pilot.pause()
+                first_field = app.screen.query_one("#temperature", app_module.Input)
+                self.assertGreaterEqual(first_field.region.height, 3)
+                self.assertLessEqual(first_field.region.bottom, height)
+
+    async def test_settings_input_forms_remain_editable_on_phone_sized_terminal(self):
+        from power_socket.app import (
+            AutoStartServicePrompt, EditProfilePrompt, ExportSettingsPrompt,
+            ModelParametersPrompt, NewProfilePrompt, ProviderEndpointPrompt,
+            SendChatKeySetupPrompt, SharedResourcesPrompt,
+        )
+        profile = Profile("Default", "User", "ollama", "tiny", False, "memory.md")
+        screens = (
+            NewProfilePrompt(), EditProfilePrompt(profile),
+            SharedResourcesPrompt("all", {}), SendChatKeySetupPrompt(),
+            AutoStartServicePrompt(profile), ProviderEndpointPrompt(profile),
+            ExportSettingsPrompt({"dataset_export_enabled": False, "selected_chats": [], "selected_folders": [], "redact_terms": []}),
+            ModelParametersPrompt(),
+        )
+        app = ConnectApp()
+        async with app.run_test(size=(40, 18)) as pilot:
+            for screen in screens:
+                app.push_screen(screen)
+                await pilot.pause()
+                fields = app.screen.query(app_module.Input)
+                for field in fields:
+                    self.assertGreaterEqual(
+                        field.styles.height.value, 3,
+                        f"{type(screen).__name__} has a clipped input: {field.id}",
+                    )
+                for checkbox in app.screen.query(app_module.Checkbox):
+                    self.assertGreaterEqual(
+                        checkbox.region.height, 1,
+                        f"{type(screen).__name__} has a clipped checkbox: {checkbox.id}",
+                    )
+                app.pop_screen()
+                await pilot.pause()
+
+    async def test_model_parameters_validate_ranges_and_allow_save(self):
+        from power_socket.app import ModelParametersPrompt
+        app = ConnectApp()
+        async with app.run_test(size=(60, 30)) as pilot:
+            app.push_screen(ModelParametersPrompt())
+            await pilot.pause()
+            app.screen.query_one("#temperature", app_module.Input).value = "nan"
+            await pilot.click("#save")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ModelParametersPrompt)
+            app.screen.query_one("#temperature", app_module.Input).value = "0.7"
+            app.screen.query_one("#top_p", app_module.Input).value = "1.1"
+            await pilot.click("#save")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ModelParametersPrompt)
+            app.screen.query_one("#top_p", app_module.Input).value = "0.9"
+            app.screen.query_one("#top_k", app_module.Input).value = "40"
+            app.screen.query_one("#context_length", app_module.Input).value = "4096"
+            app.screen.query_one("#max_tokens", app_module.Input).value = "512"
+            result = []
+            app.screen.dismiss = lambda value: result.append(value)
+            await pilot.click("#save")
+            await pilot.pause()
+            self.assertEqual(result[0]["model_parameters"], {
+                "temperature": 0.7, "top_p": 0.9, "top_k": 40,
+                "context_length": 4096, "max_tokens": 512,
+                "thinking_mode": False,
+            })
+
     async def test_normal_provider_chat_does_not_require_sendchatkey(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
